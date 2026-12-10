@@ -253,18 +253,22 @@ void app_main(void)
     configure_encoders();
     controller_init();
 
-    const BaseType_t task_created = xTaskCreatePinnedToCore(
+    static StaticTask_t s_uart_task_tcb;
+    static StackType_t s_uart_task_stack[UART_TASK_STACK_SIZE];
+
+    const TaskHandle_t uart_task_handle = xTaskCreateStaticPinnedToCore(
         uart_task,
         "uart2_task",
         UART_TASK_STACK_SIZE,
         NULL,
         UART_TASK_PRIORITY,
-        NULL,
-        1); // Keep UART I/O on APP_CPU; the configured esp_timer task runs on CPU0.
+        s_uart_task_stack,
+        &s_uart_task_tcb,
+        1);  // Keep UART I/O on APP_CPU; the configured esp_timer task runs on CPU0.
 
-    if (task_created != pdPASS)
+    if (uart_task_handle == NULL)
     {
-        ESP_LOGE(TAG, "Failed to create UART2 communication task");
+        ESP_LOGE(TAG, "Failed to create static UART2 communication task");
         ESP_ERROR_CHECK(ESP_FAIL);
     }
 }

@@ -37,13 +37,13 @@ static odom_manager_t g_odom = {
     .left_ticks = 0,
     .right_ticks = 0};
 
-void IRAM_ATTR left_enc_cb()
+void IRAM_ATTR left_enc_cb(void *arg __attribute__((unused)))
 {
     portENTER_CRITICAL_ISR(&g_odom.tick_mux);
     (gpio_get_level(LEFT_ENC_A) == gpio_get_level(LEFT_ENC_B)) ? g_odom.left_ticks-- : g_odom.left_ticks++;
     portEXIT_CRITICAL_ISR(&g_odom.tick_mux);
 }
-void IRAM_ATTR right_enc_cb()
+void IRAM_ATTR right_enc_cb(void *arg __attribute__((unused)))
 {
     portENTER_CRITICAL_ISR(&g_odom.tick_mux);
     (gpio_get_level(RIGHT_ENC_A) != gpio_get_level(RIGHT_ENC_B)) ? g_odom.right_ticks-- : g_odom.right_ticks++;

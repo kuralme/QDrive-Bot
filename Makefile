@@ -27,7 +27,7 @@ flash:
 
 # Open Serial Monitor
 monitor:
-	minicom -D $(PORT) -b $(BAUD)
+	idf.py -p $(PORT) monitor
 
 # Deep clean
 clean:

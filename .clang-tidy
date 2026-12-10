@@ -1,0 +1,19 @@
+---
+Checks: >
+  -*,
+  performance-*,
+  readability-*,
+  bugprone-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  cert-*,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-header-include-cycle,
+
+FormatStyle: none
+WarningsAsErrors: '*'
+CheckOptions:
+  - key: bugprone-argument-comment.StrictMode
+    value: true

@@ -53,3 +53,26 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# ESP-IDF ignores
+build/
+sdkconfig
+sdkconfig.old
+
+# Recordings
+rosbag*
+*.msg
+
+# CMake and IDE files
+*CMakeLists.txt.user
+*CMakeCache.txt
+*CMakeFiles/
+*CMakeScripts/
+*libmicroros.a
+*esp32_toolchain.cmake
+*cmake_install.cmake
+*install_manifest.txt
+*compile_commands.json
+
+# Clang tidy report
+tidy_report.txt

@@ -17,7 +17,7 @@ enum
     UART_PORT = UART_NUM_2,
     UART_TX_GPIO = 17,
     UART_RX_GPIO = 16,
-    UART_BAUD_RATE = 921600,
+    UART_BAUD_RATE = 115200,
     UART_RX_BUFFER_SIZE = 1024,
     UART_TX_BUFFER_SIZE = 1024,
     UART_READ_CHUNK_SIZE = 128,
@@ -85,7 +85,7 @@ static esp_err_t handle_line(uart_command_handler_t handler, void *context)
         s_discard_line = false;
         s_line_length = 0;
         ESP_LOGW(TAG, "Rejected overlong command line");
-        return send_line("E,FORMAT\n", sizeof("E,FORMAT\n") - 1);
+        // return send_line("E,FORMAT\n", sizeof("E,FORMAT\n") - 1);
     }
 
     s_line[s_line_length] = '\0';
@@ -99,7 +99,7 @@ static esp_err_t handle_line(uart_command_handler_t handler, void *context)
     {
         ESP_LOGW(TAG, "Rejected malformed command line");
         s_line_length = 0;
-        return send_line("E,FORMAT\n", sizeof("E,FORMAT\n") - 1);
+        // return send_line("E,FORMAT\n", sizeof("E,FORMAT\n") - 1);
     }
 
     s_line_length = 0;

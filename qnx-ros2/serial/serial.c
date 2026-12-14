@@ -1,30 +1,53 @@
 #ifdef __USAGE
-%C - Read and print 115200 8N1 lines from a QNX serial device
+%C - Read 115200 8N1 telemetry and stream velocity commands to a serial device
 
 Usage:
-  %C [device]
-    device   Serial device path (default: /dev/ser1)
+  %C [device] [linear_x] [angular_z]
+    device     Serial device path (default: /dev/ser1)
+    linear_x   Target linear x velocity in m/s (default: 0.0)
+    angular_z  Target angular z velocity in rad/s (default: 0.0)
 #endif
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define DEFAULT_DEV "/dev/ser1"
 #define LINE_BUF_SIZE 512
 #define READ_BUF_SIZE 4096
+#define CMD_BUF_SIZE 96
+#define BAUD_RATE 115200
+#define TX_PERIOD_MS 50
 
-static volatile sig_atomic_t g_running = 1;
+typedef struct {
+    int fd;
+    pthread_mutex_t state_mtx;
+    pthread_mutex_t write_mtx;
+    float linear_x;
+    float angular_z;
+    volatile sig_atomic_t running;
+} bridge_ctx_t;
+
+static bridge_ctx_t g_ctx = {
+    .fd = -1,
+    .state_mtx = PTHREAD_MUTEX_INITIALIZER,
+    .write_mtx = PTHREAD_MUTEX_INITIALIZER,
+    .linear_x = 0.0F,
+    .angular_z = 0.0F,
+    .running = 1,
+};
 
 static void on_signal(int sig) {
     (void)sig;
-    g_running = 0;
+    g_ctx.running = 0;
 }
 
 static int configure_serial(int fd, speed_t baud) {
@@ -39,7 +62,6 @@ static int configure_serial(int fd, speed_t baud) {
     tio.c_cflag &= ~(PARENB | CSTOPB | IHFLOW | OHFLOW);
     tio.c_iflag &= ~(IXON | IXOFF | IXANY | ICRNL | INLCR);
 
-    /* Return after up to 100 ms when no bytes arrive so signals stay responsive. */
     tio.c_cc[VMIN] = 1;
     tio.c_cc[VTIME] = 0;
 
@@ -61,8 +83,72 @@ static int configure_serial(int fd, speed_t baud) {
     return 0;
 }
 
+static int write_all(int fd, pthread_mutex_t *write_mtx, const char *buf, size_t len) {
+    pthread_mutex_lock(write_mtx);
+    size_t total = 0;
+    while (total < len) {
+        ssize_t written = write(fd, buf + total, len - total);
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("write");
+            pthread_mutex_unlock(write_mtx);
+            return -1;
+        }
+        total += (size_t)written;
+    }
+    pthread_mutex_unlock(write_mtx);
+    return 0;
+}
+
+static int send_velocity_cmd(bridge_ctx_t *ctx, float vx, float wz) {
+    char cmd[CMD_BUF_SIZE];
+    int n = snprintf(cmd, sizeof(cmd), "C,%.6f,%.6f\n", (double)vx, (double)wz);
+    if (n < 0 || (size_t)n >= sizeof(cmd)) {
+        fprintf(stderr, "Failed to format velocity command\n");
+        return -1;
+    }
+    return write_all(ctx->fd, &ctx->write_mtx, cmd, (size_t)n);
+}
+
+static void *tx_thread_fn(void *arg) {
+    bridge_ctx_t *ctx = (bridge_ctx_t *)arg;
+    struct timespec ts = {
+        .tv_sec = TX_PERIOD_MS / 1000,
+        .tv_nsec = (TX_PERIOD_MS % 1000) * 1000000L,
+    };
+
+    while (ctx->running) {
+        pthread_mutex_lock(&ctx->state_mtx);
+        float vx = ctx->linear_x;
+        float wz = ctx->angular_z;
+        pthread_mutex_unlock(&ctx->state_mtx);
+
+        if (send_velocity_cmd(ctx, vx, wz) != 0) {
+            break;
+        }
+
+        struct timespec rem = ts;
+        while (ctx->running && nanosleep(&rem, &rem) != 0) {
+            if (errno != EINTR) {
+                perror("nanosleep");
+                return NULL;
+            }
+        }
+    }
+    return NULL;
+}
+
 int main(int argc, char *argv[]) {
     const char *dev = (argc > 1) ? argv[1] : DEFAULT_DEV;
+    float init_vx = (argc > 2) ? strtof(argv[2], NULL) : 0.0F;
+    float init_wz = (argc > 3) ? strtof(argv[3], NULL) : 0.0F;
+
+    pthread_mutex_lock(&g_ctx.state_mtx);
+    g_ctx.linear_x = init_vx;
+    g_ctx.angular_z = init_wz;
+    pthread_mutex_unlock(&g_ctx.state_mtx);
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -71,14 +157,21 @@ int main(int argc, char *argv[]) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
-    int fd = open(dev, O_RDWR | O_NOCTTY);
-    if (fd < 0) {
+    g_ctx.fd = open(dev, O_RDWR | O_NOCTTY);
+    if (g_ctx.fd < 0) {
         fprintf(stderr, "Failed to open %s: %s\n", dev, strerror(errno));
         return EXIT_FAILURE;
     }
 
-    if (configure_serial(fd, 115200) != 0) {
-        close(fd);
+    if (configure_serial(g_ctx.fd, BAUD_RATE) != 0) {
+        close(g_ctx.fd);
+        return EXIT_FAILURE;
+    }
+
+    pthread_t tx_tid;
+    if (pthread_create(&tx_tid, NULL, tx_thread_fn, &g_ctx) != 0) {
+        perror("pthread_create");
+        close(g_ctx.fd);
         return EXIT_FAILURE;
     }
 
@@ -87,15 +180,17 @@ int main(int argc, char *argv[]) {
     bool discard = false;
     char rx_buf[READ_BUF_SIZE];
 
-    fprintf(stderr, "Listening on %s at 115200 8N1 (Ctrl+C to stop)...\n", dev);
+    fprintf(stderr, "Bridge active on %s (%d 8N1), cmd_vel=(%.3f, %.3f) at %d ms\n",
+            dev, BAUD_RATE, (double)init_vx, (double)init_wz, TX_PERIOD_MS);
 
-    while (g_running) {
-        ssize_t n = read(fd, rx_buf, sizeof(rx_buf));
+    while (g_ctx.running) {
+        ssize_t n = read(g_ctx.fd, rx_buf, sizeof(rx_buf));
         if (n < 0) {
             if (errno == EINTR) {
                 continue;
             }
             perror("read");
+            g_ctx.running = 0;
             break;
         }
         if (n == 0) {
@@ -129,6 +224,10 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    close(fd);
+    pthread_join(tx_tid, NULL);
+
+    /* Send a zero velocity command on shutdown so the ESP32 setpoint is cleared. */
+    (void)send_velocity_cmd(&g_ctx, 0.0F, 0.0F);
+    close(g_ctx.fd);
     return EXIT_SUCCESS;
 }

@@ -2,19 +2,22 @@
 #	Makefile for serial receiver
 #
 
-CC       := qcc
-TARGET   := serial
-SRCS     := serial.c
-CFLAGS   := -g -Vgcc_ntoaarch64le -Wall -Wextra
-USEMSG   := usemsg
+CC              := qcc
+CFLAGS          := -g -Vgcc_ntoaarch64le -Wall -Wextra
+LDFLAGS_JOYREAD := -lhiddi
+USEMSG          := usemsg
 
 .PHONY: all clean
 
-all: $(TARGET)
+all: serial joyread
 
-$(TARGET): $(SRCS)
-	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET)
-	$(USEMSG) -c -i VERSION="0.1.0" -i DESCRIPTION="UART line receiver" $(TARGET) $(SRCS)
+serial: serial.c
+	$(CC) $(CFLAGS) $< -o $@
+	$(USEMSG) -c -i VERSION="0.1.0" -i DESCRIPTION="QNX UART telemetry and cmd_vel bridge" $@ $<
+
+joyread: joyread.c
+	$(CC) $(CFLAGS) $< $(LDFLAGS_JOYREAD) -o $@
+	$(USEMSG) -c -i VERSION="0.1.0" -i DESCRIPTION="Test F710 HID reports via hiddi" $@ $<
 
 clean:
-	rm -f $(TARGET)
+	rm -f serial joyread

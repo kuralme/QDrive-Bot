@@ -57,14 +57,24 @@ public:
             cmd_vel_topic_.c_str(), serial_dev_.c_str(), max_linear_x_, max_angular_z_, deadzone_);
     }
 
-    ~JoyCmdNode() override {
+    void shutdown() {
+        bool expected = false;
+        if (!cleaned_up_.compare_exchange_strong(expected, true)) {
+            return;
+        }
         running_.store(false);
-        if (rx_thread_.joinable()) {
+        if (rclcpp::ok()) {
+            (void)esp32_send_velocity(&serial_, 0.0f, 0.0f);
+            publish_twist(0.0f, 0.0f);
+        }
+        esp32_serial_destroy(&serial_);
+        if (rx_thread_.joinable() && rx_thread_.get_id() != std::this_thread::get_id()) {
             rx_thread_.join();
         }
-        (void)esp32_send_velocity(&serial_, 0.0f, 0.0f);
-        publish_twist(0.0f, 0.0f);
-        esp32_serial_destroy(&serial_);
+    }
+
+    ~JoyCmdNode() override {
+        shutdown();
     }
 
 private:
@@ -150,6 +160,9 @@ private:
         while (running_.load() && rclcpp::ok()) {
             ssize_t n = read(serial_.fd, rx_buf, sizeof(rx_buf));
             if (n < 0) {
+                if (!running_.load() || !rclcpp::ok() || errno == EBADF) {
+                    break;
+                }
                 if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
                     continue;
                 }
@@ -205,6 +218,7 @@ private:
     rclcpp::TimerBase::SharedPtr tx_timer_;
     std::thread rx_thread_;
     std::atomic<bool> running_;
+    std::atomic<bool> cleaned_up_{false};
 
     std::mutex state_mtx_;
     rclcpp::Time last_joy_time_;
@@ -218,6 +232,7 @@ int main(int argc, char **argv) {
     try {
         auto node = std::make_shared<JoyCmdNode>();
         rclcpp::spin(node);
+        node->shutdown();
     } catch (const std::exception &e) {
         RCLCPP_FATAL(rclcpp::get_logger("joy_cmd_node"), "Exception: %s", e.what());
     }

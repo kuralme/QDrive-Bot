@@ -55,9 +55,15 @@ dkms.conf
 *.dwo
 
 # ESP-IDF ignores
-build/
+esp-firmware/build
 # sdkconfig
 sdkconfig.old
+
+# QNX ROS2 ignores
+qnx-ros2/build/
+qnx-ros2/install/
+qnx-ros2/log/
+qnx-ros2/logs/
 
 # Recordings
 rosbag*
